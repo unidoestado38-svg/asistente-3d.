@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Ciudad Abierta — A05</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;color:#fff;font-family:system-ui,Arial;touch-action:none}
+canvas{display:block;width:100%;height:100%;background:#8ca8b0}
+#hud{position:fixed;inset:0;pointer-events:none}
+#top{position:absolute;top:10px;left:10px;background:#07131dcc;padding:8px 11px;border:1px solid #ffffff35;border-radius:10px;font-size:12px}
+#msg{position:absolute;top:65px;left:50%;transform:translateX(-50%);background:#07131dcc;padding:7px 12px;border-radius:9px;font-size:12px;max-width:85%;text-align:center}
+#joy{position:absolute;left:20px;bottom:24px;width:122px;height:122px;border-radius:50%;background:#07131d66;border:2px solid #ffffff66;pointer-events:auto}
+#stick{position:absolute;left:36px;top:36px;width:46px;height:46px;border-radius:50%;background:#dce8efaa;border:2px solid white}
+#actions{position:absolute;right:18px;bottom:25px;display:flex;flex-direction:column;gap:9px;pointer-events:auto}
+button{border:1px solid #ffffff88;background:#07131dcc;color:white;border-radius:14px;padding:12px 15px;font-weight:700}
+#hint{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);font-size:10px;color:#fff;background:#07131d99;padding:4px 8px;border-radius:8px;white-space:nowrap}
+</style></head><body>
+<canvas id="game"></canvas>
+<div id="hud"><div id="top">CIUDAD ABIERTA · PROTOTIPO<br>FPS: <span id="fps">—</span> · NPC: <span id="count">0</span><br>Memoria social: activa</div><div id="msg">Explorá la ciudad. Acercate a una persona y tocá HABLAR.</div>
+<div id="joy"><div id="stick"></div></div><div id="actions"><button id="talk">HABLAR</button><button id="run">CORRER: NO</button><button id="reset">REINICIAR</button></div><div id="hint">Joystick: mover · Deslizá la pantalla: girar cámara</div></div>
+<script>
+(()=>{
+const c=document.getElementById('game'),ctx=c.getContext('2d',{alpha:false});
+let W=0,H=0,dpr=1,last=0,frames=0,fpsT=0,fps=0;
+function resize(){dpr=Math.min(devicePixelRatio||1,1.35);W=innerWidth;H=innerHeight;c.width=Math.floor(W*dpr);c.height=Math.floor(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)}addEventListener('resize',resize);resize();
+const player={x:0,z:0,angle:0,speed:0};
+let camYaw=0,run=false,joy={x:0,y:0},keys={},drag=null;
+const buildings=[],npcs=[];
+function rnd(a,b){return a+Math.random()*(b-a)}
+// Ciudad procedural en cuadrícula
+for(let gx=-5;gx<=5;gx++)for(let gz=-7;gz<=7;gz++){
+ if(Math.abs(gx)<1&&Math.abs(gz)<2)continue;
+ let x=gx*18+rnd(-2,2),z=gz*18+rnd(-2,2);
+ buildings.push({x,z,w:rnd(7,12),d:rnd(7,12),h:rnd(8,30),col:['#a9a39a','#8b969b','#b5a58f','#777f86','#b8b8ad'][Math.floor(Math.random()*5)]});
+}
+for(let i=0;i<26;i++)npcs.push({x:rnd(-78,78),z:rnd(-115,115),angle:rnd(0,6.28),speed:rnd(.25,.65),memory:{met:false,talks:0,trust:0},name:['Alex','Mara','Tomás','Luna','Nico','Sofía','Damián','Eva'][i%8],color:['#d45e49','#3c7195','#c59a38','#558b62'][i%4]});
+document.getElementById('count').textContent=npcs.length;
+const cam={x:0,z:-7};
+function project(x,y,z){
+ // cámara tercera persona detrás del jugador
+ const dx=x-player.x,dz=z-player.z,ca=Math.cos(-camYaw),sa=Math.sin(-camYaw);
+ const rx=dx*ca-dz*sa,rz=dx*sa+dz*ca;
+ const depth=rz+10;if(depth<1)return null;
+ const focal=Math.min(W,H)*.9,scale=focal/depth;
+ return {x:W/2+rx*scale,y:H*.48+(2.1-y)*scale,scale,depth};
+}
+function poly(points,color){ctx.fillStyle=color;ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();ctx.fill()}
+function line(a,b,color,w=1){ctx.strokeStyle=color;ctx.lineWidth=w;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
+function draw(){
+ ctx.fillStyle='#8ca8b0';ctx.fillRect(0,0,W,H);
+ let horizon=H*.43;let sky=ctx.createLinearGradient(0,0,0,horizon);sky.addColorStop(0,'#7896a3');sky.addColorStop(1,'#c0c6bd');ctx.fillStyle=sky;ctx.fillRect(0,0,W,horizon);
+ // sol y niebla
+ ctx.fillStyle='#d3c9a6';ctx.beginPath();ctx.arc(W*.78,H*.19,Math.min(W,H)*.045,0,Math.PI*2);ctx.fill();
+ let ground=ctx.createLinearGradient(0,horizon,0,H);ground.addColorStop(0,'#6d7771');ground.addColorStop(1,'#414c49');ctx.fillStyle=ground;ctx.fillRect(0,horizon,W,H-horizon);
+ // calles en perspectiva
+ for(let gx=-6;gx<=6;gx++){let x=gx*18;let a=project(x,0,-160),b=project(x,0,180);if(a&&b)line(a,b,'#c0b9a3',gx%2===0?2:1)}
+ for(let gz=-8;gz<=8;gz++){let z=gz*18;let a=project(-150,0,z),b=project(150,0,z);if(a&&b)line(a,b,'#c0b9a3',1)}
+ // edificios, ordenados por distancia
+ const objs=buildings.map(b=>({b,depth:Math.hypot(b.x-player.x,b.z-player.z)})).sort((a,b)=>b.depth-a.depth);
+ for(const o of objs){let b=o.b,pts=[[b.x-b.w/2,0,b.z-b.d/2],[b.x+b.w/2,0,b.z-b.d/2],[b.x+b.w/2,b.h,b.z-b.d/2],[b.x-b.w/2,b.h,b.z-b.d/2],[b.x-b.w/2,0,b.z+b.d/2],[b.x+b.w/2,0,b.z+b.d/2],[b.x+b.w/2,b.h,b.z+b.d/2],[b.x-b.w/2,b.h,b.z+b.d/2]].map(v=>project(...v));
+ if(pts.some(p=>!p))continue;
+ poly([pts[0],pts[1],pts[2],pts[3]],b.col);poly([pts[1],pts[5],pts[6],pts[2]],'#626e70');poly([pts[3],pts[2],pts[6],pts[7]],'#d0c9b8');
+ // ventanas sencillas
+ for(let wy=3;wy<b.h-1;wy+=4)for(let wx=-b.w/2+1;wx<b.w/2-1;wx+=3){let p=project(b.x+wx,wy,b.z-b.d/2-.03);if(p&&p.scale>1.5){ctx.fillStyle='#d7cba0';ctx.fillRect(p.x-1.5*p.scale/4,p.y-2*p.scale/4,Math.max(1,p.scale*.5),Math.max(1,p.scale*.7))}}
+ }
+ // NPC
+ for(const n of npcs){let p=project(n.x,0,n.z);if(!p)continue;let s=Math.max(2,Math.min(22,p.scale*.55));ctx.fillStyle='#202a2b';ctx.beginPath();ctx.ellipse(p.x,p.y,s*.45,s*.16,0,0,7);ctx.fill();ctx.fillStyle=n.color;ctx.fillRect(p.x-s*.25,p.y-s*1.6,s*.5,s*1.2);ctx.fillStyle='#d7b79a';ctx.beginPath();ctx.arc(p.x,p.y-s*1.85,s*.25,0,7);ctx.fill();if(n.memory.met&&p.scale>4){ctx.fillStyle='#fff';ctx.font='10px system-ui';ctx.textAlign='center';ctx.fillText(n.name,p.x,p.y-s*2.2)}}
+ // player fixed in lower center (third person)
+ let px=W/2,py=H*.72,sz=Math.min(W,H)*.065;
+ ctx.fillStyle='#172329';ctx.beginPath();ctx.ellipse(px,py+sz*.25,sz*.48,sz*.18,0,0,7);ctx.fill();
+ ctx.fillStyle='#243f57';ctx.fillRect(px-sz*.28,py-sz*.95,sz*.56,sz*.78);
+ ctx.fillStyle='#d5ae8e';ctx.beginPath();ctx.arc(px,py-sz*1.12,sz*.24,0,7);ctx.fill();
+ ctx.fillStyle='#172329';ctx.fillRect(px-sz*.25,py-sz*.2,sz*.19,sz*.55);ctx.fillRect(px+sz*.06,py-sz*.2,sz*.19,sz*.55);
+ // vignette
+ let vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.2,W/2,H/2,Math.max(W,H)*.72);vg.addColorStop(0,'#0000');vg.addColorStop(1,'#07101866');ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+}
+function update(dt){let mx=joy.x+(keys['d']?1:0)-(keys['a']?1:0),my=joy.y+(keys['s']?1:0)-(keys['w']?1:0);let len=Math.hypot(mx,my);if(len>1){mx/=len;my/=len}
+ let speed=run?13:7;let ca=Math.cos(camYaw),sa=Math.sin(camYaw);
+ let vx=(mx*ca+my*sa)*speed*dt,vz=(-mx*sa+my*ca)*speed*dt;
+ player.x+=vx;player.z+=vz;camYaw+=0;
+ // NPC roam, simple persistent social memory
+ for(const n of npcs){n.x+=Math.cos(n.angle)*n.speed*dt;n.z+=Math.sin(n.angle)*n.speed*dt;if(Math.random()<.004)n.angle+=rnd(-1.5,1.5);if(Math.abs(n.x)>95||Math.abs(n.z)>140)n.angle+=Math.PI}
+ cam.x=player.x;cam.z=player.z;
+}
+function loop(t){let dt=Math.min((t-last)/1000||0,.04);last=t;update(dt);draw();frames++;if(t-fpsT>1000){fps=frames;frames=0;fpsT=t;document.getElementById('fps').textContent=fps}requestAnimationFrame(loop)}requestAnimationFrame(loop);
+const joyEl=document.getElementById('joy'),stick=document.getElementById('stick');let joyId=null;
+joyEl.addEventListener('pointerdown',e=>{joyId=e.pointerId;joyEl.setPointerCapture(joyId);moveJoy(e)});
+joyEl.addEventListener('pointermove',e=>{if(e.pointerId===joyId)moveJoy(e)});
+function moveJoy(e){let r=joyEl.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2),m=Math.min(42,Math.hypot(dx,dy)),a=Math.atan2(dy,dx);joy.x=Math.cos(a)*m/42;joy.y=Math.sin(a)*m/42;stick.style.transform=`translate(${joy.x*35}px,${joy.y*35}px)`}
+function endJoy(e){if(e.pointerId===joyId){joyId=null;joy.x=joy.y=0;stick.style.transform='translate(0,0)'}}joyEl.addEventListener('pointerup',endJoy);joyEl.addEventListener('pointercancel',endJoy);
+c.addEventListener('pointerdown',e=>{if(e.clientX<W*.35&&e.clientY>H*.65)return;drag={x:e.clientX,y:e.clientY}});
+c.addEventListener('pointermove',e=>{if(drag){camYaw+=(e.clientX-drag.x)*.006;drag.x=e.clientX;drag.y=e.clientY}});
+c.addEventListener('pointerup',()=>drag=null);c.addEventListener('pointercancel',()=>drag=null);
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true});addEventListener('keyup',e=>{keys[e.key.toLowerCase()]=false});
+document.getElementById('run').onclick=()=>{run=!run;document.getElementById('run').textContent='CORRER: '+(run?'SÍ':'NO')};
+document.getElementById('talk').onclick=()=>{let near=null,d=1e9;for(let n of npcs){let dd=Math.hypot(n.x-player.x,n.z-player.z);if(dd<d){d=dd;near=n}}let el=document.getElementById('msg');if(d>13){el.textContent='No hay nadie cerca. Acercate a un peatón para hablar.';return}near.memory.met=true;near.memory.talks++;near.memory.trust=Math.min(5,near.memory.trust+1);el.textContent=near.memory.talks===1?near.name+': ¡Hola! Te voy a recordar.':near.name+': ¡Nos volvemos a encontrar! Ya hablamos '+near.memory.talks+' veces.'};
+document.getElementById('reset').onclick=()=>{player.x=0;player.z=0;camYaw=0;document.getElementById('msg').textContent='Volviste al centro de la ciudad.'};
+})();
+</script></body></html>
